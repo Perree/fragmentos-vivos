@@ -130,7 +130,7 @@ def main() -> None:
             hechos += 1
             print(f"  listo {base}: {titulo}")
         d.mover(f["ruta"], carp["procesados"])
-        avisar(f"Procesé «{f['nombre']}» ({total / 60:.0f} min): {hechos} fragmentos a la cola, {descartados} descartados.")
+        avisar(f"Procesé «{f['nombre']}» ({total / 60:.0f} min): {hechos} fragmentos a la cola, {descartados} descartados. Te los muestro en el resumen de las 12.")
     except Exception as e:
         avisar(f"Falló el procesado de «{f['nombre']}»: {e}")
         raise

@@ -4,7 +4,7 @@ on:
     - cron: "17 */3 * * *"   # cada 3 horas mira si hay un directo nuevo en Dropbox
   workflow_dispatch:
 concurrency:
-  group: procesar
+  group: estado
   cancel-in-progress: false
 permissions:
   contents: read

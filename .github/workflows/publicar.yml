@@ -4,7 +4,7 @@ on:
     - cron: "7 22 * * *"   # 19:07 de Argentina (GitHub usa UTC)
   workflow_dispatch:
 concurrency:
-  group: publicar
+  group: estado
   cancel-in-progress: false
 permissions:
   contents: read

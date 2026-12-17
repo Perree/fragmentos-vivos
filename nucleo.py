@@ -134,3 +134,90 @@ def subir_a_youtube(ruta: Path, titulo: str, descripcion: str) -> str:
     if r.status_code not in (200, 201):
         raise RuntimeError(f"YouTube respondió {r.status_code} al subir")
     return r.json()["id"]
+
+
+# ---------------------------------------------------------------- Telegram interactivo y estado por fragmento
+import datetime as _dt
+from zoneinfo import ZoneInfo
+
+ZONA = ZoneInfo("America/Argentina/Buenos_Aires")
+HORA_PUBLICACION = _dt.time(19, 7)
+
+
+def tg(metodo: str, archivo: Path | None = None, **datos) -> dict:
+    token = os.environ["TELEGRAM_TOKEN"]
+    files = {"video": open(archivo, "rb")} if archivo else None
+    try:
+        r = requests.post(f"https://api.telegram.org/bot{token}/{metodo}", data=datos, files=files, timeout=120)
+    finally:
+        if files:
+            files["video"].close()
+    j = r.json()
+    if not j.get("ok"):
+        raise RuntimeError(f"Telegram {metodo}: {j.get('description')}")
+    return j["result"]
+
+
+def chat_id() -> str:
+    return os.environ["TELEGRAM_CHAT_ID"]
+
+
+def cargar_estado(d: Dropbox) -> dict:
+    e = d.leer_json("estado.json", {})
+    e.setdefault("contador", 0)
+    e.setdefault("offset", 0)
+    e.setdefault("fragmentos", {})
+    return e
+
+
+def guardar_estado(d: Dropbox, e: dict) -> None:
+    d.guardar_json("estado.json", e)
+
+
+def ahora() -> _dt.datetime:
+    return _dt.datetime.now(ZONA)
+
+
+def fecha_libre(e: dict) -> str:
+    """Primer día (19:07) sin nada programado: hoy si todavía no pasó la hora, si no mañana."""
+    ocupadas = {f["fecha"] for f in e["fragmentos"].values() if f.get("estado") == "aprobado"}
+    dia = ahora().date()
+    if ahora().time() >= HORA_PUBLICACION:
+        dia += _dt.timedelta(days=1)
+    while dia.isoformat() in ocupadas:
+        dia += _dt.timedelta(days=1)
+    return dia.isoformat()
+
+
+def bases_en_cola(d: Dropbox) -> list[str]:
+    return [Path(f["nombre"]).stem for f in d.listar(CFG["carpetas"]["cola"])
+            if f["nombre"].endswith(".mp4") and not f["nombre"].endswith("_prev.mp4")]
+
+
+def publicar_uno(d: Dropbox, e: dict, base: str) -> str:
+    """Sube a YouTube el fragmento `base` de la cola y lo pasa a Publicados. Devuelve el link."""
+    import shutil
+    import tempfile
+    carp = CFG["carpetas"]
+    ruta = f"{d.raiz}/{carp['cola']}/{base}".lower()
+    if e.get("subiendo"):
+        raise RuntimeError(f"la subida de {e['subiendo']} quedó a medias: revisá YouTube y borrá 'subiendo' de estado.json")
+    meta = d.leer_json(f"{carp['cola']}/{base}.json", {"titulo": f"{CFG['serie']} {base}", "descripcion": CFG["descripcion"]})
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        video = d.bajar(ruta + ".mp4", tmp / f"{base}.mp4")
+        e["subiendo"] = base
+        guardar_estado(d, e)
+        vid = subir_a_youtube(video, meta["titulo"], meta["descripcion"])
+        e.pop("subiendo")
+        f = e["fragmentos"].setdefault(base, {})
+        f.update(estado="publicado", video=vid, publicado=ahora().isoformat(timespec="minutes"))
+        guardar_estado(d, e)
+        for ext in (".mp4", ".json", "_prev.mp4"):
+            try:
+                d.mover(ruta + ext, carp["publicados"])
+            except RuntimeError:
+                pass
+        return f"https://youtu.be/{vid}"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)

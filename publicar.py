@@ -1,48 +1,26 @@
-"""Publica en YouTube el próximo fragmento de "1 Cola" (uno por corrida; el cron lo llama una vez por día)."""
+"""Publicación diaria (19:07): sube a YouTube el próximo fragmento que APROBASTE con «Programar»."""
 from __future__ import annotations
 
-import json
-import shutil
 import sys
-import tempfile
-from pathlib import Path
 
-from nucleo import CFG, abrir, avisar, subir_a_youtube
+from nucleo import abrir, avisar, cargar_estado, publicar_uno
 
 
 def main() -> None:
     d = abrir()
-    carp = CFG["carpetas"]
-    estado = d.leer_json("estado.json", {"contador": 0})
-    if estado.get("subiendo"):
-        avisar(f"Frené: la subida de {estado['subiendo']} quedó a medias. Revisá YouTube y borrá 'subiendo' de estado.json.")
-        sys.exit(1)
-    cola = [f for f in d.listar(carp["cola"]) if f["nombre"].endswith(".mp4")]
-    if not cola:
-        avisar("La cola de fragmentos está vacía: no hay nada para publicar hoy.")
+    e = cargar_estado(d)
+    aprobados = sorted(((f["fecha"], b) for b, f in e["fragmentos"].items() if f.get("estado") == "aprobado"))
+    if not aprobados:
+        print("No hay ningún fragmento programado para hoy.")
         return
-    f = cola[0]
-    base = Path(f["nombre"]).stem
-    meta = d.leer_json(f"{carp['cola']}/{base}.json", {"titulo": f"{CFG['serie']} {base}", "descripcion": CFG["descripcion"]})
-    tmp = Path(tempfile.mkdtemp())
+    _, base = aprobados[0]
     try:
-        video = d.bajar(f["ruta"], tmp / f["nombre"])
-        estado["subiendo"] = f["nombre"]
-        d.guardar_json("estado.json", estado)
-        vid = subir_a_youtube(video, meta["titulo"], meta["descripcion"])
-        estado.pop("subiendo")
-        d.guardar_json("estado.json", estado)
-        d.mover(f["ruta"], carp["publicados"])
-        d.mover(f["ruta"].rsplit(".", 1)[0] + ".json", carp["publicados"])
-        quedan = len(cola) - 1
-        avisar(f"Publicado: {meta['titulo']} → https://youtu.be/{vid} (quedan {quedan} en cola).")
-        if quedan <= CFG["avisar_cola_baja"]:
-            avisar(f"Ojo: quedan solo {quedan} fragmentos en la cola. Subí otro directo a '0 Entrada'.")
-    except Exception as e:
-        avisar(f"Falló la publicación de {f['nombre']}: {e}")
+        link = publicar_uno(d, e, base)
+    except Exception as ex:
+        avisar(f"Falló la publicación de {base}: {ex}")
         raise
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+    quedan = len(aprobados) - 1
+    avisar(f"Publicado {base}: {link} (quedan {quedan} programado{'s' if quedan != 1 else ''}).")
 
 
 if __name__ == "__main__":
