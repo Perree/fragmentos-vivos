@@ -9,8 +9,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from nucleo import (CFG, abrir, ahora, bases_en_cola, cargar_estado, chat_id, guardar_estado, opciones_titulo, teclado,
-                    texto_mensaje, tg)
+from nucleo import (CFG, HISTORIAL, abrir, ahora, asegurar_origen, bases_en_cola, cargar_estado, chat_id, guardar_estado,
+                    opciones_titulo, teclado, texto_mensaje, tg)
 
 
 def minutos(meta: dict) -> str:
@@ -53,6 +53,8 @@ def vista_previa(d, base: str, tmp: Path) -> Path:
 def main() -> None:
     d = abrir()
     e = cargar_estado(d)
+    asegurar_origen(d, e)
+    historial = d.leer_json(HISTORIAL, [])
     hoy = ahora().date().isoformat()
     bases = bases_en_cola(d)
     for b in bases:  # los que se propusieron otro día y no se contestaron vuelven a quedar como nuevos
@@ -83,12 +85,14 @@ def main() -> None:
         for b in elegidos:
             meta = d.leer_json(f"{CFG['carpetas']['cola']}/{b}.json", {"titulo": b})
             clip = vista_previa(d, b, tmp)
-            opciones = opciones_titulo(meta, b)
-            f = {"estado": "propuesto", "propuesto_el": hoy, "opciones": opciones}
+            opciones = opciones_titulo(meta, b, e, historial)
+            f = e["fragmentos"].setdefault(b, {})
+            f.update(estado="propuesto", propuesto_el=hoy, opciones=opciones)
+            if e["directos"].get(meta.get("origen", "")):
+                f["titulo"] = opciones[0]  # el directo ya tiene tema: sale con él salvo que elijas otro
             m = tg("sendVideo", archivo=clip, chat_id=chat_id(), caption=texto_mensaje(meta, f),
                    reply_markup=teclado(b, len(opciones)), supports_streaming="true")
             f["msg"] = m["message_id"]
-            e["fragmentos"][b] = f
             guardar_estado(d, e)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

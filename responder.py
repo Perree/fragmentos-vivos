@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 import time
 
-from nucleo import (CFG, abrir, avisar, cargar_estado, chat_id, fecha_libre, guardar_estado, publicar_uno, teclado,
-                    texto_mensaje, tg)
+from nucleo import (CFG, abrir, asegurar_origen, avisar, cargar_estado, chat_id, fecha_libre, fijar_tema, guardar_estado,
+                    publicar_uno, quitar_parte, teclado, texto_mensaje, tg)
 
 
 def refrescar(d, f: dict, base: str, msg_id: int, extra: str = "", con_botones: bool = True) -> None:
@@ -41,10 +41,8 @@ def responder_callback(d, e: dict, cq: dict) -> None:
     if accion in ("t1", "t2", "t3"):
         i = int(accion[1]) - 1
         if i < len(f.get("opciones", [])):
-            f["titulo"] = f["opciones"][i]
-            guardar_estado(d, e)
-            ack("Título elegido")
-            refrescar(d, f, base, msg_id)
+            ack("Título elegido para todo el directo")
+            aplicar_tema(d, e, base, f["opciones"][i])
         return
     if accion == "tm":
         e["esperando_titulo"] = base
@@ -77,16 +75,26 @@ def responder_callback(d, e: dict, cq: dict) -> None:
         cerrar(d, f, base, msg_id, "🗑 Descartado (quedó en «4 Descartados»)")
 
 
+def aplicar_tema(d, e: dict, base: str, tema: str) -> list[str]:
+    """Fija el tema del directo de este fragmento, lo pone en todos sus fragmentos y actualiza los mensajes abiertos."""
+    f = e["fragmentos"].setdefault(base, {})
+    cambiados = fijar_tema(d, e, f.get("origen", base), tema)
+    guardar_estado(d, e)
+    for b in cambiados:
+        g = e["fragmentos"][b]
+        if g.get("estado") == "propuesto" and g.get("msg"):
+            refrescar(d, g, b, g["msg"])
+    return cambiados
+
+
 def responder_texto(d, e: dict, texto: str) -> None:
     base = e.pop("esperando_titulo", None)
     if not base:
         return  # un mensaje suelto: no estaba esperando nada
-    f = e["fragmentos"].setdefault(base, {})
-    f["titulo"] = texto.strip()[:100]
-    guardar_estado(d, e)
-    tg("sendMessage", chat_id=chat_id(), text=f"Listo, el fragmento {int(base)} queda como: «{f['titulo']}»")
-    if f.get("msg") and f.get("estado") in ("propuesto", "nuevo", None):
-        refrescar(d, f, base, f["msg"])
+    cambiados = aplicar_tema(d, e, base, texto.strip())
+    f = e["fragmentos"][base]
+    extra = f" Lo apliqué a {len(cambiados)} fragmentos del mismo directo." if len(cambiados) > 1 else ""
+    tg("sendMessage", chat_id=chat_id(), text=f"Listo: el directo queda como «{quitar_parte(f['titulo'])}».{extra}")
 
 
 def atender(d, e: dict, novedades: list) -> None:
@@ -107,6 +115,8 @@ def atender(d, e: dict, novedades: list) -> None:
 def main() -> None:
     d = abrir()
     e = cargar_estado(d)
+    asegurar_origen(d, e)
+    guardar_estado(d, e)
     fin = None  # después de atenderte, sigo escuchando un rato por si mandás el título o tocás otro botón
     while True:
         novedades = tg("getUpdates", offset=e["offset"], timeout=0 if fin is None else 20,

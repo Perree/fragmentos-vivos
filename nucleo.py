@@ -225,21 +225,92 @@ def publicar_uno(d: Dropbox, e: dict, base: str) -> str:
 
 
 # ---------------------------------------------------------------- títulos, teclado y texto del mensaje
-def opciones_titulo(meta: dict, base: str) -> list[str]:
-    """Hasta 3 títulos sugeridos, por plantilla (config.json → plantillas_titulo). Sin IA."""
+# Un "tema" por directo: todos sus fragmentos salen como «<tema> – Parte N». Los temas elegidos quedan en el historial.
+import re as _re
+
+_PARTE = _re.compile(r"\s*[–—-]\s*Parte\s+\d+\s*$", _re.I)
+HISTORIAL = "historial_titulos.json"
+
+
+def quitar_parte(t: str) -> str:
+    return _PARTE.sub("", t).strip()
+
+
+def meta_de(d: Dropbox, base: str) -> dict | None:
+    """El .json de un fragmento, esté en la cola, publicado o descartado."""
+    for c in ("cola", "publicados", "descartados"):
+        m = d.leer_json(f"{CFG['carpetas'][c]}/{base}.json", None)
+        if m:
+            return m
+    return None
+
+
+def partes_de(e: dict, origen: str) -> list[str]:
+    return sorted(b for b, f in e["fragmentos"].items() if f.get("origen") == origen)
+
+
+def titulo_de_parte(e: dict, origen: str, base: str, tema: str) -> str:
+    bs = partes_de(e, origen)
+    if len(bs) < 2 or base not in bs:
+        return tema[:100]
+    suf = f" – Parte {bs.index(base) + 1}"
+    return tema[:100 - len(suf)] + suf
+
+
+def fijar_tema(d: Dropbox, e: dict, origen: str, tema: str) -> list[str]:
+    """El directo queda con este tema: se lo pongo a todos sus fragmentos sin publicar y lo anoto en el historial."""
+    tema = quitar_parte(tema)[:90]
+    e.setdefault("directos", {})[origen] = {"tema": tema}
+    cambiados = []
+    for b in partes_de(e, origen):
+        f = e["fragmentos"][b]
+        if f.get("estado") not in ("publicado", "descartado"):
+            f["titulo"] = titulo_de_parte(e, origen, b, tema)
+            cambiados.append(b)
+    h = [x for x in d.leer_json(HISTORIAL, []) if x.get("origen") != origen]
+    h.append({"tema": tema, "origen": origen, "fecha": ahora().date().isoformat()})
+    d.guardar_json(HISTORIAL, h[-200:])
+    return cambiados
+
+
+def asegurar_origen(d: Dropbox, e: dict) -> None:
+    """Completa de qué directo es cada fragmento y aprende de los títulos que ya elegiste."""
+    e.setdefault("directos", {})
+    for b in set(e["fragmentos"]) | set(bases_en_cola(d)):
+        f = e["fragmentos"].setdefault(b, {})
+        if "origen" not in f:
+            m = meta_de(d, b)
+            if m:
+                f["origen"], f["desde_s"] = m.get("origen"), m.get("desde_s", 0)
+    for b, f in sorted(e["fragmentos"].items()):
+        o = f.get("origen")
+        if o and f.get("titulo") and o not in e["directos"]:
+            fijar_tema(d, e, o, f["titulo"])
+
+
+def opciones_titulo(meta: dict, base: str, e: dict, historial: list[dict]) -> list[str]:
+    """Hasta 3 títulos: primero los temas tuyos (el de este directo y los últimos que usaste), después plantillas."""
     import re
-    m = re.search(r"(\d{4})-(\d{2})-(\d{2})", meta.get("origen", ""))
-    datos = {"serie": CFG["serie"], "n": int(base), "fecha": f"{m.group(3)}/{m.group(2)}" if m else "",
+    origen = meta.get("origen", "")
+    temas: list[str] = []
+    actual = e.get("directos", {}).get(origen, {}).get("tema")
+    if actual:
+        temas.append(actual)
+    for h in reversed(historial):
+        if h["tema"] not in temas and len(temas) < 2:
+            temas.append(h["tema"])
+    m = re.search(r"(\d{4})-(\d{2})-(\d{2})", origen)
+    datos = {"serie": CFG["serie"], "fecha": f"{m.group(3)}/{m.group(2)}" if m else "",
              "clave": (meta.get("clave") or "").capitalize()}
-    salida: list[str] = []
     for p in CFG["plantillas_titulo"]:
-        if "{clave}" in p and not datos["clave"]:
+        if ("{clave}" in p and not datos["clave"]) or ("{fecha}" in p and not datos["fecha"]):
             continue
-        if "{fecha}" in p and not datos["fecha"]:
-            continue
-        t = p.format(**datos)[:100]
-        if t not in salida:
-            salida.append(t)
+        temas.append(p.format(**datos))
+    salida: list[str] = []
+    for t in temas:
+        titulo = titulo_de_parte(e, origen, base, t)
+        if titulo not in salida:
+            salida.append(titulo)
     return salida[:3]
 
 

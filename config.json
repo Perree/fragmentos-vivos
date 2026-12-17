@@ -45,9 +45,9 @@
   "propuestas_por_dia": 3,
   "preview_segundos": 30,
   "plantillas_titulo": [
-    "{serie} {n}",
-    "Haciendo Beats y Loops en vivo | Proceso completo – Parte {n}",
-    "{clave} en vivo | Directo del {fecha} – Parte {n}",
-    "FL Studio & Ableton Live | Directo del {fecha} – Parte {n}"
+    "{serie} del {fecha}",
+    "Haciendo Beats y Loops en vivo | Proceso completo",
+    "{clave} en vivo | Directo del {fecha}",
+    "FL Studio & Ableton Live | Directo del {fecha}"
   ]
 }
