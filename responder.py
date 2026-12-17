@@ -3,6 +3,7 @@ elegir un título sugerido, escribir el tuyo, publicar ya, programar o descartar
 from __future__ import annotations
 
 import json
+import time
 
 from nucleo import (CFG, abrir, avisar, cargar_estado, chat_id, fecha_libre, guardar_estado, publicar_uno, teclado,
                     texto_mensaje, tg)
@@ -28,7 +29,11 @@ def responder_callback(d, e: dict, cq: dict) -> None:
     f = e["fragmentos"].setdefault(base, {})
     msg_id = cq["message"]["message_id"]
     carp = CFG["carpetas"]
-    ack = lambda t: tg("answerCallbackQuery", callback_query_id=cq["id"], text=t)
+    def ack(t: str) -> None:
+        try:
+            tg("answerCallbackQuery", callback_query_id=cq["id"], text=t)
+        except RuntimeError as ex:  # el botón se tocó hace rato y Telegram ya no deja contestarlo: no importa
+            print(f"ack tarde: {ex}")
 
     if f.get("estado") in ("publicado", "descartado"):
         ack(f"Ya estaba: {f['estado']}")
@@ -84,15 +89,7 @@ def responder_texto(d, e: dict, texto: str) -> None:
         refrescar(d, f, base, f["msg"])
 
 
-def main() -> None:
-    d = abrir()
-    e = cargar_estado(d)
-    novedades = tg("getUpdates", offset=e["offset"], timeout=0, allowed_updates=json.dumps(["callback_query", "message"]))
-    if not novedades:
-        print("Nada nuevo en Telegram.")
-        return
-    e["offset"] = novedades[-1]["update_id"] + 1
-    guardar_estado(d, e)  # primero se anota lo leído: si algo falla, no se repite una publicación
+def atender(d, e: dict, novedades: list) -> None:
     for u in novedades:
         cq, msg = u.get("callback_query"), u.get("message")
         origen = cq["from"]["id"] if cq else (msg or {}).get("from", {}).get("id")
@@ -105,11 +102,24 @@ def main() -> None:
                 responder_texto(d, e, msg["text"])
         except Exception as ex:
             avisar(f"No pude hacer «{(cq or {}).get('data') or (msg or {}).get('text', '')[:40]}»: {ex}")
-            if cq:
-                try:
-                    tg("answerCallbackQuery", callback_query_id=cq["id"], text="Falló, mirá el aviso")
-                except RuntimeError:
-                    pass
+
+
+def main() -> None:
+    d = abrir()
+    e = cargar_estado(d)
+    fin = None  # después de atenderte, sigo escuchando un rato por si mandás el título o tocás otro botón
+    while True:
+        novedades = tg("getUpdates", offset=e["offset"], timeout=0 if fin is None else 20,
+                       allowed_updates=json.dumps(["callback_query", "message"]))
+        if not novedades:
+            if fin is None or time.time() > fin:
+                break
+            continue
+        e["offset"] = novedades[-1]["update_id"] + 1
+        guardar_estado(d, e)  # primero se anota lo leído: si algo falla, no se repite una publicación
+        atender(d, e, novedades)
+        fin = time.time() + 180
+    print("Listo.")
 
 
 if __name__ == "__main__":
