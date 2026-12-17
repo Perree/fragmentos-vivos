@@ -1,3 +1,4 @@
 __pycache__/
 *.pyc
 tmp/
+cargar_claves_google.py

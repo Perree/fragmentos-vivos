@@ -23,6 +23,7 @@ jobs:
         with:
           path: ~/.cache/huggingface
           key: whisper-small
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - run: pip install -q -r requirements.txt
       - run: python procesar.py
         env:
