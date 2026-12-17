@@ -69,7 +69,11 @@ def sin_tildes(t: str) -> str:
 
 def palabra_clave(ruta: Path, modelo) -> str | None:
     """La palabra clave más dicha en el fragmento (o None)."""
-    segs, _ = modelo.transcribe(str(ruta), language="es", vad_filter=True)
+    import numpy as np
+    pcm = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(ruta), "-vn", "-ac", "1", "-ar", "16000",
+                          "-f", "f32le", "-"], capture_output=True, check=True).stdout
+    audio = np.frombuffer(pcm, dtype=np.float32)  # evita el decodificador interno (av) de faster-whisper
+    segs, _ = modelo.transcribe(audio, language="es", vad_filter=True)
     texto = sin_tildes(" ".join(s.text for s in segs))
     cuenta = {}
     for p in CFG["palabras_clave"]:
