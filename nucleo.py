@@ -355,3 +355,31 @@ def limpiar_vivos(d: Dropbox, e: dict) -> None:
                        f"ya se usaron sus {len(estados)} fragmentos. Queda unos días en «Archivos eliminados» de Dropbox por si lo necesitás.")
     except Exception as ex:  # limpiar es secundario: nunca debe frenar la publicación
         print(f"No pude limpiar los directos usados: {ex}")
+
+
+VIDEO_EXT = {".mp4", ".mkv", ".mov", ".flv", ".ts", ".webm"}
+
+
+def avisar_material(d: Dropbox, e: dict) -> None:
+    """Te avisa por Telegram cuando se acaba el material: sin directos esperando y con pocos fragmentos (o ninguno).
+    Una vez por día como mucho, y mientras siga la situación."""
+    try:
+        esperando = [f for f in d.listar(CFG["carpetas"]["entrada"]) if Path(f["nombre"]).suffix.lower() in VIDEO_EXT]
+        n = len(bases_en_cola(d))
+        hoy = ahora().date().isoformat()
+        if esperando or n > CFG["avisar_cola_baja"]:
+            e.pop("aviso_material", None)  # hay material de sobra: se reinicia el aviso
+            return
+        nivel = "cero" if n == 0 else "bajo"
+        if e.get("aviso_material") == {"nivel": nivel, "fecha": hoy}:
+            return  # ya te avisé hoy
+        if nivel == "cero":
+            avisar("🚨 Se acabó el material: no quedan directos en «0 Entrada» ni fragmentos en la cola. "
+                   "Desde mañana no sale nada. Subí un directo a Dropbox → Fragmentos de vivos → 0 Entrada.")
+        else:
+            avisar(f"⚠️ Te quedan {n} fragmento{'s' if n != 1 else ''} (alcanzan para unos {n} día{'s' if n != 1 else ''}) "
+                   f"y no hay ningún directo esperando en «0 Entrada». Subí otro para no quedarte sin contenido.")
+        e["aviso_material"] = {"nivel": nivel, "fecha": hoy}
+        guardar_estado(d, e)
+    except Exception as ex:  # un aviso nunca debe frenar lo demás
+        print(f"No pude revisar el material: {ex}")

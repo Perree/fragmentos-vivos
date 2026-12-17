@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from nucleo import (CFG, HISTORIAL, limpiar_vivos, abrir, ahora, asegurar_origen, bases_en_cola, cargar_estado, chat_id, guardar_estado,
+from nucleo import (CFG, HISTORIAL, avisar_material, limpiar_vivos, abrir, ahora, asegurar_origen, bases_en_cola, cargar_estado, chat_id, guardar_estado,
                     opciones_titulo, teclado, texto_mensaje, tg)
 
 
@@ -77,9 +77,8 @@ def main() -> None:
         cabecera.append(f"Programados: {len(programados)} (el próximo sale el {programados[0]['fecha']} a las 19:07).")
     else:
         cabecera.append("No hay nada programado.")
-    if len(nuevos) + len(programados) <= CFG["avisar_cola_baja"]:
-        cabecera.append("Se está acabando el material: subí otro directo a «0 Entrada».")
     tg("sendMessage", chat_id=chat_id(), text="\n".join(cabecera))
+    avisar_material(d, e)
 
     tmp = Path(tempfile.mkdtemp())
     try:
