@@ -1,0 +1,30 @@
+{
+  "raiz_dropbox": "/Fragmentos de vivos",
+  "carpetas": {
+    "entrada": "0 Entrada",
+    "cola": "1 Cola",
+    "publicados": "2 Publicados",
+    "procesados": "3 Vivos procesados"
+  },
+
+  "serie": "Fragmento de directo",
+  "descripcion": "https://www.youtube.com/@matiasperree",
+  "categoria_youtube": "10",
+
+  "corte": {
+    "max_segundos": 900,
+    "min_segundos": 420,
+    "sobrante_minimo_segundos": 120,
+    "silencio_db": -38,
+    "silencio_minimo_s": 1.5,
+    "actividad_minima": 0.35
+  },
+
+  "video": {"alto_max": 720, "crf": 24, "preset": "veryfast"},
+
+  "transcribir": true,
+  "modelo_whisper": "small",
+  "palabras_clave": ["melodia", "melodía", "drums", "bateria", "batería", "bajo", "mezcla", "sample", "loop", "beat", "synth", "master", "vocal", "808"],
+
+  "avisar_cola_baja": 3
+}

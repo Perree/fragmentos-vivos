@@ -1,0 +1,136 @@
+"""Lo común: Dropbox, estado, avisos por Telegram y subida a YouTube."""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from pathlib import Path
+
+import requests
+
+API = "https://api.dropboxapi.com"
+CONTENIDO = "https://content.dropboxapi.com/2"
+CFG = json.loads((Path(__file__).parent / "config.json").read_text(encoding="utf-8"))
+
+
+class Dropbox:
+    def __init__(self, raiz: str):
+        self.raiz = raiz.rstrip("/")
+        r = requests.post(f"{API}/oauth2/token", timeout=30, data={
+            "grant_type": "refresh_token", "refresh_token": os.environ["DROPBOX_REFRESH_TOKEN"],
+            "client_id": os.environ["DROPBOX_APP_KEY"], "client_secret": os.environ["DROPBOX_APP_SECRET"]})
+        r.raise_for_status()
+        self.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    def _rpc(self, ruta: str, cuerpo: dict, ok_si: str | None = None):
+        r = requests.post(f"{API}/2/{ruta}", json=cuerpo, headers=self.h, timeout=60)
+        if ok_si and r.status_code == 409 and ok_si in r.text:
+            return None
+        if not r.ok:
+            raise RuntimeError(f"Dropbox {ruta}: {r.status_code} {r.text[:300]}")
+        return r.json()
+
+    def crear(self, carpeta: str) -> None:
+        self._rpc("files/create_folder_v2", {"path": f"{self.raiz}/{carpeta}"}, ok_si="conflict")
+
+    def listar(self, carpeta: str) -> list[dict]:
+        j = self._rpc("files/list_folder", {"path": f"{self.raiz}/{carpeta}"})
+        e = j["entries"]
+        while j["has_more"]:
+            j = self._rpc("files/list_folder/continue", {"cursor": j["cursor"]})
+            e += j["entries"]
+        return sorted(({"nombre": x["name"], "ruta": x["path_lower"], "tam": x.get("size", 0)}
+                       for x in e if x[".tag"] == "file"), key=lambda x: x["nombre"])
+
+    def bajar(self, ruta: str, destino: Path) -> Path:
+        with requests.post(f"{CONTENIDO}/files/download", stream=True, timeout=(30, 900),
+                           headers={**self.h, "Dropbox-API-Arg": json.dumps({"path": ruta})}) as r:
+            r.raise_for_status()
+            with open(destino, "wb") as f:
+                for t in r.iter_content(1 << 20):
+                    f.write(t)
+        return destino
+
+    def subir(self, archivo: Path, carpeta: str, nombre: str | None = None) -> None:
+        destino = "/".join(x for x in (self.raiz, carpeta, nombre or archivo.name) if x)
+        arg = lambda extra: {**self.h, "Content-Type": "application/octet-stream", "Dropbox-API-Arg": json.dumps(extra)}
+        trozo = 32 << 20
+        with open(archivo, "rb") as f:
+            r = requests.post(f"{CONTENIDO}/files/upload_session/start", headers=arg({"close": False}),
+                              data=f.read(trozo), timeout=(30, 600))
+            r.raise_for_status()
+            sid, pos = r.json()["session_id"], min(trozo, archivo.stat().st_size)
+            while True:
+                datos = f.read(trozo)
+                cur = {"session_id": sid, "offset": pos}
+                if len(datos) < trozo:  # último trozo
+                    r = requests.post(f"{CONTENIDO}/files/upload_session/finish", timeout=(30, 600), data=datos,
+                                      headers=arg({"cursor": cur, "commit": {"path": destino, "mode": "overwrite"}}))
+                    r.raise_for_status()
+                    return
+                r = requests.post(f"{CONTENIDO}/files/upload_session/append_v2", timeout=(30, 600), data=datos,
+                                  headers=arg({"cursor": cur, "close": False}))
+                r.raise_for_status()
+                pos += len(datos)
+
+    def mover(self, ruta: str, carpeta: str) -> None:
+        self._rpc("files/move_v2", {"from_path": ruta, "to_path": f"{self.raiz}/{carpeta}/{Path(ruta).name}",
+                                    "autorename": True})
+
+    def leer_json(self, nombre: str, defecto):
+        r = requests.post(f"{CONTENIDO}/files/download", headers={
+            **self.h, "Dropbox-API-Arg": json.dumps({"path": f"{self.raiz}/{nombre}"})}, timeout=60)
+        if r.status_code == 409:
+            return defecto
+        r.raise_for_status()
+        return r.json()
+
+    def guardar_json(self, nombre: str, datos) -> None:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
+            json.dump(datos, f, ensure_ascii=False, indent=1)
+        self.subir(Path(f.name), "", nombre)
+        os.unlink(f.name)
+
+
+def abrir() -> Dropbox:
+    d = Dropbox(CFG["raiz_dropbox"])
+    d._rpc("files/create_folder_v2", {"path": d.raiz}, ok_si="conflict")
+    for c in CFG["carpetas"].values():
+        d.crear(c)
+    return d
+
+
+def avisar(texto: str) -> None:
+    token, chat = os.environ.get("TELEGRAM_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    print(texto)
+    if not (token and chat):
+        return
+    try:
+        requests.post(f"https://api.telegram.org/bot{token}/sendMessage", timeout=30,
+                      data={"chat_id": chat, "text": texto})
+    except requests.RequestException as e:
+        print(f"no pude mandar el Telegram ({type(e).__name__})")
+
+
+def subir_a_youtube(ruta: Path, titulo: str, descripcion: str) -> str:
+    r = requests.post("https://oauth2.googleapis.com/token", timeout=30, data={
+        "client_id": os.environ["GOOGLE_CLIENT_ID"], "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
+        "refresh_token": os.environ["GOOGLE_REFRESH_TOKEN"], "grant_type": "refresh_token"})
+    if not r.ok:
+        raise RuntimeError(f"Google rechazó el permiso ({r.status_code}): hay que conectar YouTube de nuevo")
+    access = r.json()["access_token"]
+    tam = ruta.stat().st_size
+    cuerpo = {"snippet": {"title": titulo[:100], "description": descripcion, "categoryId": CFG["categoria_youtube"]},
+              "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False}}
+    r = requests.post("https://www.googleapis.com/upload/youtube/v3/videos", timeout=60, json=cuerpo,
+                      params={"uploadType": "resumable", "part": "snippet,status"},
+                      headers={"Authorization": f"Bearer {access}", "X-Upload-Content-Type": "video/mp4",
+                               "X-Upload-Content-Length": str(tam)})
+    if not r.ok:
+        raise RuntimeError(f"YouTube {r.status_code}: {r.text[:300]}")
+    with open(ruta, "rb") as f:
+        r = requests.put(r.headers["Location"], data=f, timeout=(30, 3600),
+                         headers={"Content-Type": "video/mp4", "Content-Length": str(tam)})
+    if r.status_code not in (200, 201):
+        raise RuntimeError(f"YouTube respondió {r.status_code} al subir")
+    return r.json()["id"]
