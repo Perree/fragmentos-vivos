@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 
-from nucleo import (CFG, abrir, asegurar_origen, avisar, cargar_estado, chat_id, fecha_libre, fijar_tema, guardar_estado,
+from nucleo import (CFG, HISTORIAL, abrir, opciones_titulo, asegurar_origen, avisar, cargar_estado, chat_id, fecha_libre, fijar_tema, guardar_estado,
                     publicar_uno, quitar_parte, teclado, texto_mensaje, tg)
 
 
@@ -75,15 +75,24 @@ def responder_callback(d, e: dict, cq: dict) -> None:
         cerrar(d, f, base, msg_id, "🗑 Descartado (quedó en «4 Descartados»)")
 
 
+def renovar_mensaje(d, e: dict, b: str) -> None:
+    """Recalcula las opciones de título de un fragmento propuesto y reescribe su mensaje."""
+    g = e["fragmentos"][b]
+    if g.get("estado") != "propuesto" or not g.get("msg"):
+        return
+    meta = d.leer_json(f"{CFG['carpetas']['cola']}/{b}.json", {"titulo": b})
+    g["opciones"] = opciones_titulo(meta, b, e, d.leer_json(HISTORIAL, []))
+    refrescar(d, g, b, g["msg"])
+
+
 def aplicar_tema(d, e: dict, base: str, tema: str) -> list[str]:
     """Fija el tema del directo de este fragmento, lo pone en todos sus fragmentos y actualiza los mensajes abiertos."""
     f = e["fragmentos"].setdefault(base, {})
     cambiados = fijar_tema(d, e, f.get("origen", base), tema)
     guardar_estado(d, e)
     for b in cambiados:
-        g = e["fragmentos"][b]
-        if g.get("estado") == "propuesto" and g.get("msg"):
-            refrescar(d, g, b, g["msg"])
+        renovar_mensaje(d, e, b)
+    guardar_estado(d, e)
     return cambiados
 
 
@@ -115,7 +124,11 @@ def atender(d, e: dict, novedades: list) -> None:
 def main() -> None:
     d = abrir()
     e = cargar_estado(d)
-    asegurar_origen(d, e)
+    antes = {b: f.get("titulo") for b, f in e["fragmentos"].items()}
+    asegurar_origen(d, e)  # aprende de lo ya elegido; si cambió algún título, actualiza los mensajes abiertos
+    for b, f in e["fragmentos"].items():
+        if f.get("titulo") != antes.get(b):
+            renovar_mensaje(d, e, b)
     guardar_estado(d, e)
     fin = None  # después de atenderte, sigo escuchando un rato por si mandás el título o tocás otro botón
     while True:
