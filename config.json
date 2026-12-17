@@ -43,5 +43,11 @@
   ],
   "avisar_cola_baja": 3,
   "propuestas_por_dia": 3,
-  "preview_segundos": 30
+  "preview_segundos": 30,
+  "plantillas_titulo": [
+    "{serie} {n}",
+    "Haciendo Beats y Loops en vivo | Proceso completo – Parte {n}",
+    "{clave} en vivo | Directo del {fecha} – Parte {n}",
+    "FL Studio & Ableton Live | Directo del {fecha} – Parte {n}"
+  ]
 }

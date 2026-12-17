@@ -67,20 +67,25 @@ def sin_tildes(t: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", t.lower()) if unicodedata.category(c) != "Mn")
 
 
-def palabra_clave(ruta: Path, modelo) -> str | None:
-    """La palabra clave más dicha en el fragmento (o None)."""
+def palabra_clave(ruta: Path, modelo) -> tuple[str | None, str]:
+    """(palabra clave más dicha o None, primeras palabras que se oyen)."""
     import numpy as np
     pcm = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(ruta), "-vn", "-ac", "1", "-ar", "16000",
                           "-f", "f32le", "-"], capture_output=True, check=True).stdout
     audio = np.frombuffer(pcm, dtype=np.float32)  # evita el decodificador interno (av) de faster-whisper
     segs, _ = modelo.transcribe(audio, language="es", vad_filter=True)
-    texto = sin_tildes(" ".join(s.text for s in segs))
+    hablado = " ".join(s.text.strip() for s in segs).strip()
+    texto = sin_tildes(hablado)
+    bonita = {}  # la versión con tilde, si la lista la tiene ("melodía" y no "melodia")
+    for p in CFG["palabras_clave"]:
+        if sin_tildes(p) not in bonita or p != sin_tildes(p):
+            bonita[sin_tildes(p)] = p
     cuenta = {}
     for p in CFG["palabras_clave"]:
         n = len(re.findall(r"\b" + re.escape(sin_tildes(p)) + r"\b", texto))
         if n:
             cuenta[sin_tildes(p)] = cuenta.get(sin_tildes(p), 0) + n
-    return max(cuenta, key=cuenta.get) if cuenta else None
+    return (bonita[max(cuenta, key=cuenta.get)] if cuenta else None), hablado[:200]
 
 
 def main() -> None:
@@ -117,10 +122,10 @@ def main() -> None:
                     "-movflags", "+faststart", str(salida)])
             estado["contador"] += 1
             n = estado["contador"]
-            clave = palabra_clave(salida, modelo) if modelo else None
+            clave, habla = palabra_clave(salida, modelo) if modelo else (None, "")
             titulo = f"{CFG['serie']} {n}" + (f" ({clave})" if clave else "")
             base = f"{n:04d}"
-            meta = {"titulo": titulo, "descripcion": CFG["descripcion"], "origen": f["nombre"],
+            meta = {"titulo": titulo, "descripcion": CFG["descripcion"], "origen": f["nombre"], "clave": clave, "habla": habla,
                     "desde_s": round(a), "hasta_s": round(b)}
             (tmp / f"{base}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
             d.subir(salida, carp["cola"], f"{base}.mp4")

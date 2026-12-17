@@ -1,40 +1,65 @@
-"""Lee lo que tocaste en Telegram (cada pocos minutos) y lo hace: publicar ya, programar o descartar."""
+"""Lee lo que tocaste o escribiste en Telegram (cada pocos minutos) y lo hace:
+elegir un título sugerido, escribir el tuyo, publicar ya, programar o descartar."""
 from __future__ import annotations
 
 import json
 
-from nucleo import (CFG, abrir, avisar, cargar_estado, chat_id, fecha_libre, guardar_estado, publicar_uno, tg)
+from nucleo import (CFG, abrir, avisar, cargar_estado, chat_id, fecha_libre, guardar_estado, publicar_uno, teclado,
+                    texto_mensaje, tg)
 
 
-def cerrar_mensaje(msg: dict, texto: str) -> None:
-    """Le saca los botones y le agrega el resultado al texto."""
+def refrescar(d, f: dict, base: str, msg_id: int, extra: str = "", con_botones: bool = True) -> None:
+    """Reescribe el texto del mensaje del fragmento (título actual y opciones)."""
+    meta = d.leer_json(f"{CFG['carpetas']['cola']}/{base}.json", {"titulo": base})
+    texto = texto_mensaje(meta, f) + (f"\n\n{extra}" if extra else "")
+    marcado = teclado(base, len(f.get("opciones", []))) if con_botones else json.dumps({"inline_keyboard": []})
     try:
-        base = msg["caption"] if "caption" in msg else msg.get("text", "")
-        tg("editMessageCaption", chat_id=chat_id(), message_id=msg["message_id"], caption=f"{base}\n\n{texto}",
-           reply_markup=json.dumps({"inline_keyboard": []}))
+        tg("editMessageCaption", chat_id=chat_id(), message_id=msg_id, caption=texto[:1024], reply_markup=marcado)
     except RuntimeError as ex:
         print(f"no pude editar el mensaje: {ex}")
 
 
-def aplicar(d, e: dict, accion: str, base: str, cq: dict) -> None:
+def cerrar(d, f: dict, base: str, msg_id: int, texto: str) -> None:
+    refrescar(d, f, base, msg_id, extra=texto, con_botones=False)
+
+
+def responder_callback(d, e: dict, cq: dict) -> None:
+    accion, base = cq["data"].split(":", 1)
     f = e["fragmentos"].setdefault(base, {})
-    msg = cq["message"]
+    msg_id = cq["message"]["message_id"]
     carp = CFG["carpetas"]
+    ack = lambda t: tg("answerCallbackQuery", callback_query_id=cq["id"], text=t)
+
     if f.get("estado") in ("publicado", "descartado"):
-        tg("answerCallbackQuery", callback_query_id=cq["id"], text=f"Ya estaba: {f['estado']}")
+        ack(f"Ya estaba: {f['estado']}")
+        return
+    if accion in ("t1", "t2", "t3"):
+        i = int(accion[1]) - 1
+        if i < len(f.get("opciones", [])):
+            f["titulo"] = f["opciones"][i]
+            guardar_estado(d, e)
+            ack("Título elegido")
+            refrescar(d, f, base, msg_id)
+        return
+    if accion == "tm":
+        e["esperando_titulo"] = base
+        guardar_estado(d, e)
+        ack("Escribime el título")
+        tg("sendMessage", chat_id=chat_id(), text=f"Mandame el título que querés para el fragmento {int(base)} "
+           f"(escribilo y envialo como mensaje, hasta 100 caracteres).")
         return
     if f.get("estado") == "aprobado" and accion != "ya":
-        tg("answerCallbackQuery", callback_query_id=cq["id"], text="Ya estaba programado")
+        ack("Ya estaba programado")
         return
     if accion == "ya":
-        tg("answerCallbackQuery", callback_query_id=cq["id"], text="Publicando, dame un minuto…")
+        ack("Publicando, dame un minuto…")
         link = publicar_uno(d, e, base)
-        cerrar_mensaje(msg, f"✅ Publicado: {link}")
+        cerrar(d, f, base, msg_id, f"✅ Publicado: {link}")
     elif accion == "prog":
         f.update(estado="aprobado", fecha=fecha_libre(e))
         guardar_estado(d, e)
-        tg("answerCallbackQuery", callback_query_id=cq["id"], text=f"Programado para el {f['fecha']}")
-        cerrar_mensaje(msg, f"🗓 Programado: sale el {f['fecha']} a las 19:07")
+        ack(f"Programado para el {f['fecha']}")
+        cerrar(d, f, base, msg_id, f"🗓 Programado: sale el {f['fecha']} a las 19:07")
     elif accion == "no":
         for ext in (".mp4", ".json", "_prev.mp4"):
             try:
@@ -43,32 +68,48 @@ def aplicar(d, e: dict, accion: str, base: str, cq: dict) -> None:
                 pass
         f["estado"] = "descartado"
         guardar_estado(d, e)
-        tg("answerCallbackQuery", callback_query_id=cq["id"], text="Descartado")
-        cerrar_mensaje(msg, "🗑 Descartado (quedó en «4 Descartados»)")
+        ack("Descartado")
+        cerrar(d, f, base, msg_id, "🗑 Descartado (quedó en «4 Descartados»)")
+
+
+def responder_texto(d, e: dict, texto: str) -> None:
+    base = e.pop("esperando_titulo", None)
+    if not base:
+        return  # un mensaje suelto: no estaba esperando nada
+    f = e["fragmentos"].setdefault(base, {})
+    f["titulo"] = texto.strip()[:100]
+    guardar_estado(d, e)
+    tg("sendMessage", chat_id=chat_id(), text=f"Listo, el fragmento {int(base)} queda como: «{f['titulo']}»")
+    if f.get("msg") and f.get("estado") in ("propuesto", "nuevo", None):
+        refrescar(d, f, base, f["msg"])
 
 
 def main() -> None:
     d = abrir()
     e = cargar_estado(d)
-    novedades = tg("getUpdates", offset=e["offset"], timeout=0, allowed_updates=json.dumps(["callback_query"]))
+    novedades = tg("getUpdates", offset=e["offset"], timeout=0, allowed_updates=json.dumps(["callback_query", "message"]))
     if not novedades:
         print("Nada nuevo en Telegram.")
         return
     e["offset"] = novedades[-1]["update_id"] + 1
     guardar_estado(d, e)  # primero se anota lo leído: si algo falla, no se repite una publicación
     for u in novedades:
-        cq = u.get("callback_query")
-        if not cq or str(cq["from"]["id"]) != chat_id():
+        cq, msg = u.get("callback_query"), u.get("message")
+        origen = cq["from"]["id"] if cq else (msg or {}).get("from", {}).get("id")
+        if str(origen) != chat_id():
             continue  # solo te hago caso a vos
         try:
-            accion, base = cq["data"].split(":", 1)
-            aplicar(d, e, accion, base, cq)
+            if cq:
+                responder_callback(d, e, cq)
+            elif msg and msg.get("text") and not msg["text"].startswith("/"):
+                responder_texto(d, e, msg["text"])
         except Exception as ex:
-            avisar(f"No pude hacer «{cq.get('data')}»: {ex}")
-            try:
-                tg("answerCallbackQuery", callback_query_id=cq["id"], text="Falló, mirá el aviso")
-            except RuntimeError:
-                pass
+            avisar(f"No pude hacer «{(cq or {}).get('data') or (msg or {}).get('text', '')[:40]}»: {ex}")
+            if cq:
+                try:
+                    tg("answerCallbackQuery", callback_query_id=cq["id"], text="Falló, mirá el aviso")
+                except RuntimeError:
+                    pass
 
 
 if __name__ == "__main__":

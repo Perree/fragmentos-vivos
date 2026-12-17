@@ -3,17 +3,29 @@ Publicar ya / Programar / Descartar. Lo que elijas lo atiende responder.py."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
-from nucleo import CFG, abrir, ahora, bases_en_cola, cargar_estado, chat_id, guardar_estado, tg
+from nucleo import (CFG, abrir, ahora, bases_en_cola, cargar_estado, chat_id, guardar_estado, opciones_titulo, teclado,
+                    texto_mensaje, tg)
 
 
 def minutos(meta: dict) -> str:
     seg = meta.get("hasta_s", 0) - meta.get("desde_s", 0)
     return f"{seg // 60}:{seg % 60:02d}"
+
+
+def cerrar_viejo(f: dict) -> None:
+    """Al volver a proponer un fragmento, el mensaje anterior pierde los botones."""
+    if f.get("msg"):
+        try:
+            tg("editMessageReplyMarkup", chat_id=chat_id(), message_id=f["msg"],
+               reply_markup=json.dumps({"inline_keyboard": []}))
+        except RuntimeError:
+            pass
 
 
 def vista_previa(d, base: str, tmp: Path) -> Path:
@@ -45,8 +57,9 @@ def main() -> None:
     bases = bases_en_cola(d)
     for b in bases:  # los que se propusieron otro día y no se contestaron vuelven a quedar como nuevos
         f = e["fragmentos"].get(b, {})
-        if f.get("estado") == "propuesto" and f.get("propuesto_el") != hoy:
+        if f.get("estado") == "propuesto" and (f.get("propuesto_el") != hoy or os.environ.get("REPROPONER") == "1"):
             f["estado"] = "nuevo"
+            cerrar_viejo(f)
     nuevos = [b for b in bases if e["fragmentos"].get(b, {}).get("estado", "nuevo") == "nuevo"]
     programados = sorted((f for f in e["fragmentos"].values() if f.get("estado") == "aprobado"), key=lambda f: f["fecha"])
     elegidos = nuevos[:CFG["propuestas_por_dia"]]
@@ -70,14 +83,12 @@ def main() -> None:
         for b in elegidos:
             meta = d.leer_json(f"{CFG['carpetas']['cola']}/{b}.json", {"titulo": b})
             clip = vista_previa(d, b, tmp)
-            botones = {"inline_keyboard": [[{"text": "▶️ Publicar ya", "callback_data": f"ya:{b}"},
-                                            {"text": "🗓 Programar", "callback_data": f"prog:{b}"},
-                                            {"text": "🗑 Descartar", "callback_data": f"no:{b}"}]]}
-            texto = f"{meta['titulo']}\nDuración: {minutos(meta)} · del vivo {meta.get('origen', '?')} " \
-                    f"({meta.get('desde_s', 0) // 60} a {meta.get('hasta_s', 0) // 60} min)\n(vista previa de {CFG['preview_segundos']} s)"
-            m = tg("sendVideo", archivo=clip, chat_id=chat_id(), caption=texto, reply_markup=json.dumps(botones),
-                   supports_streaming="true")
-            e["fragmentos"][b] = {"estado": "propuesto", "propuesto_el": hoy, "msg": m["message_id"]}
+            opciones = opciones_titulo(meta, b)
+            f = {"estado": "propuesto", "propuesto_el": hoy, "opciones": opciones}
+            m = tg("sendVideo", archivo=clip, chat_id=chat_id(), caption=texto_mensaje(meta, f),
+                   reply_markup=teclado(b, len(opciones)), supports_streaming="true")
+            f["msg"] = m["message_id"]
+            e["fragmentos"][b] = f
             guardar_estado(d, e)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

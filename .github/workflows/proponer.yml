@@ -3,6 +3,10 @@ on:
   schedule:
     - cron: "0 15 * * *"   # 12:00 de Argentina: resumen diario por Telegram
   workflow_dispatch:
+    inputs:
+      reproponer:
+        description: "Volver a mandar también los que ya se propusieron hoy (1 = sí)"
+        default: "0"
 concurrency:
   group: estado
   cancel-in-progress: false
@@ -22,6 +26,7 @@ jobs:
       - run: pip install -q requests
       - run: python proponer.py
         env:
+          REPROPONER: ${{ inputs.reproponer }}
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
           DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
           DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}

@@ -208,7 +208,8 @@ def publicar_uno(d: Dropbox, e: dict, base: str) -> str:
         video = d.bajar(ruta + ".mp4", tmp / f"{base}.mp4")
         e["subiendo"] = base
         guardar_estado(d, e)
-        vid = subir_a_youtube(video, meta["titulo"], meta["descripcion"])
+        titulo = e["fragmentos"].get(base, {}).get("titulo") or meta["titulo"]
+        vid = subir_a_youtube(video, titulo, meta["descripcion"])
         e.pop("subiendo")
         f = e["fragmentos"].setdefault(base, {})
         f.update(estado="publicado", video=vid, publicado=ahora().isoformat(timespec="minutes"))
@@ -221,3 +222,43 @@ def publicar_uno(d: Dropbox, e: dict, base: str) -> str:
         return f"https://youtu.be/{vid}"
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- títulos, teclado y texto del mensaje
+def opciones_titulo(meta: dict, base: str) -> list[str]:
+    """Hasta 3 títulos sugeridos, por plantilla (config.json → plantillas_titulo). Sin IA."""
+    import re
+    m = re.search(r"(\d{4})-(\d{2})-(\d{2})", meta.get("origen", ""))
+    datos = {"serie": CFG["serie"], "n": int(base), "fecha": f"{m.group(3)}/{m.group(2)}" if m else "",
+             "clave": (meta.get("clave") or "").capitalize()}
+    salida: list[str] = []
+    for p in CFG["plantillas_titulo"]:
+        if "{clave}" in p and not datos["clave"]:
+            continue
+        if "{fecha}" in p and not datos["fecha"]:
+            continue
+        t = p.format(**datos)[:100]
+        if t not in salida:
+            salida.append(t)
+    return salida[:3]
+
+
+def teclado(base: str, n_opciones: int) -> str:
+    fila_titulos = [{"text": f"📝 {i + 1}", "callback_data": f"t{i + 1}:{base}"} for i in range(n_opciones)]
+    fila_titulos.append({"text": "✏️ Escribir el mío", "callback_data": f"tm:{base}"})
+    return json.dumps({"inline_keyboard": [fila_titulos, [
+        {"text": "▶️ Publicar ya", "callback_data": f"ya:{base}"},
+        {"text": "🗓 Programar", "callback_data": f"prog:{base}"},
+        {"text": "🗑 Descartar", "callback_data": f"no:{base}"}]]})
+
+
+def texto_mensaje(meta: dict, f: dict) -> str:
+    seg = meta.get("hasta_s", 0) - meta.get("desde_s", 0)
+    lineas = [f"Título: {f.get('titulo') or meta['titulo']}", ""]
+    if f.get("opciones"):
+        lineas += ["Opciones (tocá 1, 2 o 3):"] + [f"{i + 1}) {t}" for i, t in enumerate(f["opciones"])] + [""]
+    lineas.append(f"Duración {seg // 60}:{seg % 60:02d} · del vivo {meta.get('origen', '?')} "
+                  f"({meta.get('desde_s', 0) // 60} a {meta.get('hasta_s', 0) // 60} min)")
+    if meta.get("habla"):
+        lineas.append(f"Se escucha: «{meta['habla'][:150]}»")
+    return "\n".join(lineas)[:1000]
