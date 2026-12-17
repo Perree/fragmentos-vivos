@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sys
 
-from nucleo import abrir, avisar, cargar_estado, publicar_uno
+from nucleo import abrir, avisar, cargar_estado, limpiar_vivos, publicar_uno
 
 
 def main() -> None:
@@ -19,6 +19,7 @@ def main() -> None:
     except Exception as ex:
         avisar(f"Falló la publicación de {base}: {ex}")
         raise
+    limpiar_vivos(d, e)
     quedan = len(aprobados) - 1
     avisar(f"Publicado {base}: {link} (quedan {quedan} programado{'s' if quedan != 1 else ''}).")
 

@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from nucleo import (CFG, HISTORIAL, abrir, ahora, asegurar_origen, bases_en_cola, cargar_estado, chat_id, guardar_estado,
+from nucleo import (CFG, HISTORIAL, limpiar_vivos, abrir, ahora, asegurar_origen, bases_en_cola, cargar_estado, chat_id, guardar_estado,
                     opciones_titulo, teclado, texto_mensaje, tg)
 
 
@@ -54,6 +54,7 @@ def main() -> None:
     d = abrir()
     e = cargar_estado(d)
     asegurar_origen(d, e)
+    limpiar_vivos(d, e)
     historial = d.leer_json(HISTORIAL, [])
     hoy = ahora().date().isoformat()
     bases = bases_en_cola(d)

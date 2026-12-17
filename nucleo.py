@@ -73,6 +73,10 @@ class Dropbox:
                 r.raise_for_status()
                 pos += len(datos)
 
+    def eliminar(self, ruta: str) -> None:
+        """Lo manda a «Archivos eliminados» de Dropbox (se puede recuperar), no lo borra para siempre."""
+        self._rpc("files/delete_v2", {"path": ruta})
+
     def mover(self, ruta: str, carpeta: str) -> None:
         self._rpc("files/move_v2", {"from_path": ruta, "to_path": f"{self.raiz}/{carpeta}/{Path(ruta).name}",
                                     "autorename": True})
@@ -333,3 +337,21 @@ def texto_mensaje(meta: dict, f: dict) -> str:
     if meta.get("habla"):
         lineas.append(f"Se escucha: «{meta['habla'][:150]}»")
     return "\n".join(lineas)[:1000]
+
+
+def limpiar_vivos(d: Dropbox, e: dict) -> None:
+    """Borra de Dropbox los directos ya usados: los que tienen todos sus fragmentos publicados o descartados."""
+    if CFG.get("borrar_vivos") != "al_terminar":
+        return
+    try:
+        guardados = {f["nombre"]: f for f in d.listar(CFG["carpetas"]["procesados"])}
+        for origen in sorted({f.get("origen") for f in e["fragmentos"].values() if f.get("origen")}):
+            if origen not in guardados:
+                continue
+            estados = [f.get("estado") for f in e["fragmentos"].values() if f.get("origen") == origen]
+            if all(x in ("publicado", "descartado") for x in estados):
+                d.eliminar(guardados[origen]["ruta"])
+                avisar(f"Borré de Dropbox el directo «{origen}» ({guardados[origen]['tam'] / 1e9:.1f} GB): "
+                       f"ya se usaron sus {len(estados)} fragmentos. Queda unos días en «Archivos eliminados» de Dropbox por si lo necesitás.")
+    except Exception as ex:  # limpiar es secundario: nunca debe frenar la publicación
+        print(f"No pude limpiar los directos usados: {ex}")

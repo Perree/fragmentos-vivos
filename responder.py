@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 
-from nucleo import (CFG, HISTORIAL, abrir, opciones_titulo, asegurar_origen, avisar, cargar_estado, chat_id, fecha_libre, fijar_tema, guardar_estado,
+from nucleo import (CFG, HISTORIAL, limpiar_vivos, abrir, opciones_titulo, asegurar_origen, avisar, cargar_estado, chat_id, fecha_libre, fijar_tema, guardar_estado,
                     publicar_uno, quitar_parte, teclado, texto_mensaje, tg)
 
 
@@ -130,6 +130,7 @@ def main() -> None:
         if f.get("titulo") != antes.get(b):
             renovar_mensaje(d, e, b)
     guardar_estado(d, e)
+    limpiar_vivos(d, e)
     fin = None  # después de atenderte, sigo escuchando un rato por si mandás el título o tocás otro botón
     while True:
         novedades = tg("getUpdates", offset=e["offset"], timeout=0 if fin is None else 20,
@@ -141,6 +142,7 @@ def main() -> None:
         e["offset"] = novedades[-1]["update_id"] + 1
         guardar_estado(d, e)  # primero se anota lo leído: si algo falla, no se repite una publicación
         atender(d, e, novedades)
+        limpiar_vivos(d, e)
         fin = time.time() + 180
     print("Listo.")
 

@@ -49,5 +49,6 @@
     "Haciendo Beats y Loops en vivo | Proceso completo",
     "{clave} en vivo | Directo del {fecha}",
     "FL Studio & Ableton Live | Directo del {fecha}"
-  ]
+  ],
+  "borrar_vivos": "al_terminar"
 }
